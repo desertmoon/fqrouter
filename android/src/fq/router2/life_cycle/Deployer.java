@@ -311,14 +311,18 @@ public class Deployer {
         } catch (Exception e) {
             LogUtils.e("failed to make wifi tools executable", e);
         }
-//        files = PROXY_TOOLS_DIR.listFiles();
-//        if (files == null) {
-//            throw new Exception(PROXY_TOOLS_DIR + " not found");
-//        } else {
-//            for (File file : files) {
-//                makeExecutable(file);
-//            }
-//        }
+        try {
+            files = PROXY_TOOLS_DIR.listFiles();
+            if (files == null) {
+                throw new Exception(PROXY_TOOLS_DIR + " not found");
+            } else {
+                for (File file : files) {
+                    makeExecutable(file);
+                }
+            }
+        } catch (Exception e) {
+            LogUtils.e("failed to make proxy tools executable", e);
+        }
     }
 
     private void makeExecutable(File file) throws Exception {

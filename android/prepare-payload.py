@@ -31,6 +31,14 @@ FQLAN_PY_SRC = os.path.join(os.path.dirname(__file__), '..', '..', 'fqlan', 'fql
 FQSOCKS_DIR = os.path.join(PAYLOAD_DIR, 'python', 'lib', 'python2.7', 'site-packages', 'fqsocks')
 FQSOCKS_DIR_SRC = os.path.join(os.path.dirname(__file__), '..', '..', 'fqsocks', 'fqsocks')
 MANAGER_DIR = os.path.join(ROOT_DIR, '../manager')
+PROXY_TOOLS_DIR_SRC = os.path.join(ROOT_DIR, '..', 'proxy-tools')
+# Android devices fqrouter supports are all 32-bit ARM (see the x86_is_not_supported
+# string), so only that ABI is built. GOOS is linux rather than android: the
+# android port needs cgo plus the NDK, while a static linux/arm binary runs fine
+# on Android and keeps the payload free of native toolchain requirements.
+PROXY_TOOLS_TARGETS = [
+    ('linux', 'arm', '7'),
+]
 
 
 def main():
@@ -53,6 +61,7 @@ def main():
     copy_fqting()
     copy_fqlan()
     copy_fqsocks()
+    build_proxy_tools()
     zip_payload()
 
 
@@ -136,6 +145,40 @@ def copy_fqsocks():
         os.mkdir(FQSOCKS_DIR)
     subprocess.check_call('cp -r %s/* %s' % (FQSOCKS_DIR_SRC, FQSOCKS_DIR), shell=True)
     subprocess.check_call('rm %s/*.pyc' % FQSOCKS_DIR, shell=True)
+
+
+def build_proxy_tools():
+    """Build the native sidecar that speaks VLESS and Hysteria2.
+
+    It is a Go binary (fqrouter/proxy-tools) because both protocols need QUIC
+    and TLS 1.3, which the bundled Python 2 can not provide.
+    """
+    go = find_go()
+    if not go:
+        print 'WARNING: go not found, %s will not be built and VLESS/Hysteria2' % PROXY_TOOLS_DIR
+        print 'WARNING: proxies will not work in this payload'
+        return
+    for goos, goarch, goarm in PROXY_TOOLS_TARGETS:
+        target = os.path.join(PROXY_TOOLS_DIR, 'fqproxy-helper')
+        env = dict(os.environ)
+        env['GOOS'] = goos
+        env['GOARCH'] = goarch
+        env['GOARM'] = goarm
+        env['CGO_ENABLED'] = '0'
+        print 'building %s for %s/%s%s' % (target, goos, goarch, goarm)
+        subprocess.check_call([go, 'build', '-trimpath', '-ldflags', '-s -w',
+                               '-o', target, '.'], cwd=PROXY_TOOLS_DIR_SRC, env=env)
+
+
+def find_go():
+    for candidate in ['/usr/local/go/bin/go', '/usr/lib/go/bin/go']:
+        if os.path.exists(candidate):
+            return candidate
+    for directory in os.environ.get('PATH', '').split(os.pathsep):
+        candidate = os.path.join(directory, 'go')
+        if os.path.exists(candidate):
+            return candidate
+    return None
 
 
 def zip_payload():
