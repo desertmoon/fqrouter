@@ -1,11 +1,11 @@
 # fqproxy-helper
 
-Native sidecar that gives fqsocks VLESS and Hysteria2 support.
+Native sidecar that gives fqsocks VLESS, VMess and Hysteria2 support.
 
 ## Why a separate binary
 
 fqsocks is Python 2 and targets the interpreter bundled in the Android payload.
-Both new protocols need TLS 1.3 and QUIC, neither of which is available there
+All three protocols need TLS 1.3 and/or QUIC, none of which is available there
 (the bundled Python has no `_ssl`, and adding a QUIC stack is out of the
 question). So the protocol work happens in a Go binary that embeds
 [xray-core](https://github.com/XTLS/Xray-core), and fqsocks treats it as a
@@ -50,6 +50,18 @@ fqproxy-helper --request=/path/request.json --ready=/path/ready.json
       "flow": "xtls-rprx-vision"
     },
     {
+      "id": "m1",
+      "type": "vmess",
+      "host": "example.com",
+      "port": 443,
+      "uuid": "…",
+      "cipher": "auto",
+      "security": "tls",
+      "network": "ws",
+      "ws_path": "/ray",
+      "sni": "example.com"
+    },
+    {
       "id": "h1",
       "type": "hysteria2",
       "host": "example.com",
@@ -82,8 +94,8 @@ the helper installs a custom xray `SystemDialer` that obtains descriptors from
 `VpnService` through the `fdsock2` abstract unix socket
 (`OPEN TCP,host,port,ms` / `OPEN UDP`) instead of calling `socket(2)`. The
 descriptors are already `protect()`ed, so they bypass the tunnel. This covers
-both protocols, because xray's VLESS-TCP and Hysteria2-QUIC transports both dial
-through the same `DialSystem` path.
+all three protocols, because xray's VLESS-TCP, VMess-TCP and Hysteria2-QUIC
+transports all dial through the same `DialSystem` path.
 
 ## Building
 

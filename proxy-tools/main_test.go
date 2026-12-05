@@ -185,3 +185,66 @@ func TestWriteReadyIsAtomicAndReadable(t *testing.T) {
 		t.Fatalf("temporary file was left behind")
 	}
 }
+
+func TestBuildJSONWiresVMessWithItsOwnTransport(t *testing.T) {
+	request := &Request{
+		LogLevel: "warning",
+		Proxies: []*Proxy{
+			{ID: "m1", Type: "vmess", Host: "m.example.com", Port: 443,
+				UUID: "7917213a-c22a-4a00-9233-e31b671b4301", Cipher: "aes-128-gcm",
+				Network: "ws", Security: "tls", SNI: "m.example.com", WSPath: "/ray"},
+			{ID: "m2", Type: "vmess", Host: "n.example.com", Port: 80,
+				UUID: "7917213a-c22a-4a00-9233-e31b671b4301"},
+		},
+	}
+	ports := map[string]int{"m1": 50011, "m2": 50012}
+
+	document, _, err := buildJSON(request, ports)
+	if err != nil {
+		t.Fatalf("buildJSON: %v", err)
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	parsed := map[string]interface{}{}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	outbounds := parsed["outbounds"].([]interface{})
+	first := outbounds[0].(map[string]interface{})
+	if first["protocol"] != "vmess" {
+		t.Fatalf("expected a vmess outbound, got %v", first["protocol"])
+	}
+	settings := first["settings"].(map[string]interface{})
+	vnext := settings["vnext"].([]interface{})[0].(map[string]interface{})
+	if vnext["address"] != "m.example.com" || vnext["port"].(float64) != 443 {
+		t.Fatalf("unexpected vnext: %v", vnext)
+	}
+	user := vnext["users"].([]interface{})[0].(map[string]interface{})
+	if user["id"] != "7917213a-c22a-4a00-9233-e31b671b4301" {
+		t.Fatalf("unexpected user id: %v", user["id"])
+	}
+	if user["security"] != "aes-128-gcm" {
+		t.Fatalf("unexpected cipher: %v", user["security"])
+	}
+	stream := first["streamSettings"].(map[string]interface{})
+	if stream["network"] != "ws" || stream["security"] != "tls" {
+		t.Fatalf("unexpected transport: %v", stream)
+	}
+	if stream["wsSettings"].(map[string]interface{})["path"] != "/ray" {
+		t.Fatalf("unexpected ws settings: %v", stream["wsSettings"])
+	}
+
+	// The second VMess proxy uses no transport wrapping at all, and must still
+	// carry a cipher because xray rejects an empty security value.
+	second := outbounds[1].(map[string]interface{})
+	secondUser := second["settings"].(map[string]interface{})["vnext"].([]interface{})[0].(map[string]interface{})["users"].([]interface{})[0].(map[string]interface{})
+	if secondUser["security"] != "auto" {
+		t.Fatalf("vmess must default to auto, got %v", secondUser["security"])
+	}
+	if second["streamSettings"].(map[string]interface{})["network"] != "tcp" {
+		t.Fatalf("unexpected default network: %v", second["streamSettings"])
+	}
+}

@@ -37,15 +37,17 @@ import (
 
 const readyVersion = 1
 
-// Proxy is one VLESS or Hysteria2 upstream as configured by the user.
+// Proxy is one VLESS, VMess or Hysteria2 upstream as configured by the user.
 type Proxy struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
 	Host string `json:"host"`
 	Port int    `json:"port"`
 
-	// VLESS
+	// VLESS and VMess share the UUID field; VMess additionally picks a
+	// security/cipher, which VLESS does not have.
 	UUID        string   `json:"uuid"`
+	Cipher      string   `json:"cipher"`
 	Flow        string   `json:"flow"`
 	Network     string   `json:"network"`
 	Security    string   `json:"security"`
@@ -214,7 +216,7 @@ func validate(request *Request) error {
 			return fmt.Errorf("proxy id %q is used more than once", proxy.ID)
 		}
 		seen[proxy.ID] = true
-		if proxy.Type != "vless" && proxy.Type != "hysteria2" {
+		if proxy.Type != "vless" && proxy.Type != "vmess" && proxy.Type != "hysteria2" {
 			return fmt.Errorf("proxy %s: unknown type %q", proxy.ID, proxy.Type)
 		}
 		if proxy.Host == "" {
@@ -319,6 +321,8 @@ func buildJSON(request *Request, ports map[string]int) (map[string]interface{}, 
 		switch proxy.Type {
 		case "vless":
 			outbound = vlessOutbound(proxy, outTag)
+		case "vmess":
+			outbound = vmessOutbound(proxy, outTag)
 		case "hysteria2":
 			outbound = hysteria2Outbound(proxy, outTag)
 		default:
@@ -357,6 +361,31 @@ func buildJSON(request *Request, ports map[string]int) (map[string]interface{}, 
 	return document, insecureTags, nil
 }
 
+// vmessOutbound builds a VMess outbound. VMess has no flow concept but shares
+// every transport with VLESS, so the stream settings are produced by the same
+// code path.
+func vmessOutbound(proxy *Proxy, tag string) map[string]interface{} {
+	if proxy.UUID == "" {
+		proxy.UUID = "00000000-0000-0000-0000-000000000000"
+	}
+	user := map[string]interface{}{
+		"id":       proxy.UUID,
+		"security": defaultString(proxy.Cipher, "auto"),
+	}
+	return map[string]interface{}{
+		"tag":      tag,
+		"protocol": "vmess",
+		"settings": map[string]interface{}{
+			"vnext": []interface{}{map[string]interface{}{
+				"address": proxy.Host,
+				"port":    proxy.Port,
+				"users":   []interface{}{user},
+			}},
+		},
+		"streamSettings": streamSettings(proxy),
+	}
+}
+
 func vlessOutbound(proxy *Proxy, tag string) map[string]interface{} {
 	if proxy.UUID == "" {
 		// Leave it empty: xray will report a precise error and the proxy ends up
@@ -367,6 +396,23 @@ func vlessOutbound(proxy *Proxy, tag string) map[string]interface{} {
 	if proxy.Flow != "" {
 		user["flow"] = proxy.Flow
 	}
+	return map[string]interface{}{
+		"tag":      tag,
+		"protocol": "vless",
+		"settings": map[string]interface{}{
+			"vnext": []interface{}{map[string]interface{}{
+				"address": proxy.Host,
+				"port":    proxy.Port,
+				"users":   []interface{}{user},
+			}},
+		},
+		"streamSettings": streamSettings(proxy),
+	}
+}
+
+// streamSettings is the transport half of a VLESS or VMess outbound: both
+// protocols run over the same set of transports and share every knob.
+func streamSettings(proxy *Proxy) map[string]interface{} {
 	network := proxy.Network
 	if network == "" {
 		network = "tcp"
@@ -410,19 +456,7 @@ func vlessOutbound(proxy *Proxy, tag string) map[string]interface{} {
 			"mode": defaultString(proxy.XHTTPMode, "auto"),
 		}
 	}
-
-	return map[string]interface{}{
-		"tag":      tag,
-		"protocol": "vless",
-		"settings": map[string]interface{}{
-			"vnext": []interface{}{map[string]interface{}{
-				"address": proxy.Host,
-				"port":    proxy.Port,
-				"users":   []interface{}{user},
-			}},
-		},
-		"streamSettings": stream,
-	}
+	return stream
 }
 
 func hysteria2Outbound(proxy *Proxy, tag string) map[string]interface{} {
