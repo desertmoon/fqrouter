@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"sync"
@@ -90,8 +91,16 @@ type Request struct {
 	// refused" for every name and nothing can connect. Resolving ourselves
 	// through real servers avoids depending on a system resolver that does
 	// not exist on a bare Android app process.
-	DNS     []string `json:"dns"`
-	Proxies []*Proxy `json:"proxies"`
+	DNS []string `json:"dns"`
+	// BindAddress is the source address every socket must be bound to.
+	//
+	// Root mode redirects all outbound TCP into the local transparent gateway
+	// with an iptables DNAT rule that excludes only traffic sourced from the
+	// loopback alias. Without binding it the helper would send its own
+	// handshakes back into fqsocks and loop forever. Empty means "do not bind"
+	// (VPN mode uses fdsock2 instead).
+	BindAddress string   `json:"bind_address"`
+	Proxies     []*Proxy `json:"proxies"`
 }
 
 // ReadyProxy is the per-proxy result reported back to fqsocks.
@@ -151,6 +160,16 @@ func run(requestPath, readyPath string) error {
 		// file descriptors that Android's VpnService.protect() has already
 		// excluded from the tunnel.
 		internet.UseAlternativeSystemDialer(newFdSock2Dialer())
+	} else if request.BindAddress != "" {
+		// Root mode: the manager DNATs all outbound TCP to the local
+		// transparent gateway except traffic sourced from the loopback alias.
+		// Binding that address is the only way out that does not loop back
+		// into fqsocks.
+		ip := net.ParseIP(request.BindAddress)
+		if ip == nil {
+			return fmt.Errorf("bind_address %q is not an ip address", request.BindAddress)
+		}
+		internet.UseAlternativeSystemDialer(newBindDialer(ip))
 	}
 
 	if len(request.Proxies) == 0 {

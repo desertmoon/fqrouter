@@ -1,10 +1,10 @@
 module github.com/fqrouter/fqrouter/proxy-tools
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/xtls/xray-core v1.260327.0
-	golang.org/x/sys v0.42.0
+	golang.org/x/sys v0.50.0
 )
 
 require (

@@ -202,3 +202,68 @@ func fdSock2Request(request string, timeout time.Duration) (int, error) {
 	}
 	return -1, fmt.Errorf("fdsock2 returned no usable descriptor for %q", strings.TrimSpace(request))
 }
+
+// bindDialer makes every socket this process opens originate from a fixed
+// source address.
+//
+// Root mode has no VpnService to protect descriptors with. Instead the manager
+// installs an iptables OUTPUT rule that redirects every outbound TCP connection
+// to the local transparent gateway -- except those whose source address is
+// already the loopback alias 10.1.2.3. A socket that binds that address is
+// therefore the only way for the helper to reach a node without being caught by
+// its own redirect rule, which would loop the connection back into fqsocks.
+type bindDialer struct {
+	ip net.IP
+}
+
+func newBindDialer(ip net.IP) *bindDialer {
+	return &bindDialer{ip: ip}
+}
+
+func (d *bindDialer) DestIpAddress() net.IP {
+	return nil
+}
+
+func (d *bindDialer) Dial(ctx context.Context, source xnet.Address, dest xnet.Destination, sockopt *internet.SocketConfig) (net.Conn, error) {
+	local := d.ip
+	if source != nil && source.IP() != nil && !source.IP().IsUnspecified() {
+		local = source.IP()
+	}
+	host := dest.Address.String()
+	port := int(dest.Port)
+
+	if dest.Network == xnet.Network_UDP {
+		return d.dialUDP(ctx, local, host, port)
+	}
+
+	ip, err := dialAddress(host)
+	if err != nil {
+		return nil, errors.New("bind: failed to resolve " + host).Base(err)
+	}
+	dialer := &net.Dialer{
+		Timeout:   16 * time.Second,
+		LocalAddr: &net.TCPAddr{IP: local},
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
+	if err != nil {
+		return nil, errors.New("bind: failed to open tcp socket to " + host).Base(err)
+	}
+	return conn, nil
+}
+
+func (d *bindDialer) dialUDP(ctx context.Context, local net.IP, host string, port int) (net.Conn, error) {
+	ip, err := dialAddress(host)
+	if err != nil {
+		return nil, errors.New("bind: bad udp destination").Base(err)
+	}
+	destAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(ip, fmt.Sprintf("%d", port)))
+	if err != nil {
+		return nil, errors.New("bind: bad udp destination").Base(err)
+	}
+	var lc net.ListenConfig
+	packetConn, err := lc.ListenPacket(ctx, "udp", net.JoinHostPort(local.String(), "0"))
+	if err != nil {
+		return nil, errors.New("bind: failed to open udp socket").Base(err)
+	}
+	return &internet.PacketConnWrapper{PacketConn: packetConn, Dest: destAddr}, nil
+}

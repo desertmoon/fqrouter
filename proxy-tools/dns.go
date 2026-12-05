@@ -70,6 +70,13 @@ func configureDNS(servers []string) {
 					// Only fall back to an fdsock2-protected socket, because
 					// SocksVpnService does not reliably hand one back for
 					// UDP and a failed lookup here stalls every outbound dial.
+					//
+					// Deliberately NOT bound to bindIP even in root mode: the
+					// manager DNATs unbound port-53 traffic to its own resolver
+					// (10.1.2.3:12345), which is the only resolver that can
+					// reach upstreams past the firewall. Binding would skip
+					// that redirect and send the query straight to a blocked
+					// public server.
 					dialer := &net.Dialer{Timeout: dnsLookupTimeout}
 					conn, err2 := dialer.DialContext(ctx, "udp", server)
 					if err2 == nil {
@@ -79,12 +86,8 @@ func configureDNS(servers []string) {
 					if !vpnMode {
 						continue
 					}
-					portNum, convErr := strconv.Atoi(port)
-					if convErr != nil {
-						lastErr = convErr
-						continue
-					}
-					conn, err2 = dialUDPConnected(ctx, host, portNum)
+					portNumber := portNum(port)
+					conn, err2 = dialUDPConnected(ctx, host, portNumber)
 					if err2 == nil {
 						return conn, nil
 					}
@@ -97,6 +100,16 @@ func configureDNS(servers []string) {
 			},
 		}
 	})
+}
+
+// portNum converts a decimal port string, falling back to 53 so a malformed
+// resolver entry cannot disable every lookup.
+func portNum(port string) int {
+	value, err := strconv.Atoi(port)
+	if err != nil || value <= 0 || value > 65535 {
+		return 53
+	}
+	return value
 }
 
 func normalizeServers(servers []string) []string {
